@@ -676,6 +676,10 @@ namespace GuitarProGamer
                         if (nt.Fret > 0) { lo = Math.Min(lo, nt.Fret); hi = Math.Max(hi, nt.Fret); }
                 }
             }
+            // Without a song, follow the player's own notes once they leave the view.
+            if (tr == null && Live is { Active: true })
+                foreach (var m in Live.Markers)
+                    if (m.Fret > 0 && Math.Abs(m.Fret - CamCenter) > CamSpan * 0.5) { lo = Math.Min(lo, m.Fret); hi = Math.Max(hi, m.Fret); }
             double targetC = CamCenter, targetS = CamSpan;
             if (hi > 0 && lo < 99)
             {

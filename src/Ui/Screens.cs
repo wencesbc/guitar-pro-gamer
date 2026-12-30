@@ -109,7 +109,7 @@ namespace GuitarProGamer
 
             var dock = UiSkin.Row();
             dock.AddThemeConstantOverride("separation", 3);
-            foreach (var b in new[] { Item("Tuner", "tuner", "tuner"), Item("Chord trainer", "trainer", "trainer"),
+            foreach (var b in new[] { Item("Free play", "signal", "free"), Item("Tuner", "tuner", "tuner"), Item("Chord trainer", "trainer", "trainer"),
                 Item("Amp", "amp", "amp"), Item("Song options", "sliders", "opts"), Item("Settings", "gear", "settings"), Item("Quit", "power", "quit") })
             {
                 b.SizeFlagsHorizontal = SizeFlags.ExpandFill;

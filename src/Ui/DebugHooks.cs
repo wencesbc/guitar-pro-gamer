@@ -14,7 +14,7 @@ namespace GuitarProGamer
         // simulated student with synthetic audio (port of tests/sim_game.gd)
         readonly List<(double[] f, int n0)> _tones = new(); readonly HashSet<int> _played = new(); double _last; bool _simStarted; int _finishedAt = -1; readonly HashSet<int> _printed = new();
         static readonly Dictionary<int, (double dt, int semis, double cents)?> Plan = new() { [10] = (-0.090, 0, 0.0), [11] = (0.150, 0, 0.0), [12] = (0.0, 2, 0.0), [13] = null, [14] = (0.0, 0, -35.0) }; double _back = 300;
-        bool timingTest, latencyChanged, coreAudioTest;
+        bool timingTest, latencyChanged, coreAudioTest, freeTest;
         readonly double[] timingPlan = { 0, -.14, .15, .45 };
         public bool SimulatingInput => _simAudio;
         public string StartScreen; int _simIdx;
@@ -33,6 +33,7 @@ namespace GuitarProGamer
                 else if (arg == "--practice-test" && OS.GetEnvironment("GPG_TEST") == "1") { practiceTest = true; StartScreen = "game"; }
                 else if (arg == "--converter-test" && OS.GetEnvironment("GPG_TEST") == "1") { converterTest = true; StartScreen = "menu"; }
                 else if (arg == "--library-test" && OS.GetEnvironment("GPG_TEST") == "1") { libraryTest = true; StartScreen = "menu"; }
+                else if (arg == "--free-test" && OS.GetEnvironment("GPG_TEST") == "1") { _simAudio = freeTest = true; StartScreen = "free"; }
                 else if (arg == "--coreaudio-test" && OS.GetEnvironment("GPG_TEST") == "1") coreAudioTest = true;
                 else if (arg.StartsWith("--shot=")) _shot = arg[7..];
                 else if (arg.StartsWith("--frames=")) _frames = int.Parse(arg[9..]);
@@ -161,6 +162,28 @@ namespace GuitarProGamer
                 GD.Print($"[repeat] smooth motion, peak normalized step {peakVisualRate:0.00}");
                 repeatStart = 0;
             }
+        }
+
+        // Plays the fifth fret of the fourth string (G3) and expects free play to name it.
+        void FreeTest(int frame)
+        {
+            if (frame < 5) return;
+            double now = SongPlayer.NowS();
+            if (frame == 5) { app.Eng.SetProcess(false); app.Eng.Running = true; _last = now; return; }
+            var fr = new Vector2[Math.Min((int)((now - _last) * 48000.0), 48000)];
+            _last = now;
+            for (int i = 0; i < fr.Length; i++, sentFrames++)
+                fr[i] = Vector2.One * (float)(0.2 * Math.Sin(2 * Math.PI * 196.0 * sentFrames / app.Eng.MixRate()));
+            app.Eng.PushInput(fr);
+            var live = app.Live.State;
+            bool ok = app.FreePlay.NoteText == Chords.MidiName(55) && live.Markers.Count == 1 &&
+                app.FreePlay.Track.Tuning[live.Markers[0].String - 1] + live.Markers[0].Fret == 55;
+            if (ok && _shot == "")
+            {
+                GD.Print($"[free] OK {app.FreePlay.NoteText} on string {live.Markers[0].String}, fret {live.Markers[0].Fret}");
+                app.GetTree().Quit();
+            }
+            else if (frame > 600) { GD.PushError($"Free play heard '{app.FreePlay.NoteText}'"); app.GetTree().Quit(1); }
         }
 
         void SimAudio(int frame)
@@ -695,7 +718,8 @@ namespace GuitarProGamer
                 }
                 if (frame == 8) app.Sess.Fx.Clear();
             }
-            if (_simAudio) SimAudio(frame);
+            if (freeTest) FreeTest(frame);
+            else if (_simAudio) SimAudio(frame);
             if (_shot != "" && frame == _frames)
             {
                 var img = app.GetViewport().GetTexture().GetImage();

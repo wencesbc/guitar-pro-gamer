@@ -55,6 +55,8 @@ Clear the search and filters, then choose **Library → Manage → Rescan** and 
 
 Select a bar in the results chart and choose **Practice** to repeat it in Learn with a bar of context on each side when available.
 
+**Free play**, in the main menu, needs no song and keeps no score. It shows the note you play, how many cents it is off and where it falls on the fretboard, using the tuning set in **Settings**. It names single notes, not chords. A pitch can be played in several places, so the position shown is the most likely one. Press `Esc` to go back.
+
 ## Bundled lessons
 
 The four lessons in [`songs/`](songs/) are **Open Strings**, **Ode to Joy (Easy, Two Strings)**, **Basic Chords (Em, Am, D, G)** and **Easy Road (Basic Chords)**. The last lesson includes separate strumming and melody tracks.
@@ -75,7 +77,7 @@ godot-mono --path .               # or open the project in the Godot editor
 
 ## Desktop releases
 
-[Desktop release](.github/workflows/desktop-release.yml) runs the six automated suites and packages Linux x64, Windows x64 and universal macOS on pull requests to `master`. A push to `master` repeats those checks and publishes the three downloads, SHA256 checksums and generated notes. Pull requests cannot publish.
+[Desktop release](.github/workflows/desktop-release.yml) runs the seven automated suites and packages Linux x64, Windows x64 and universal macOS on pull requests to `master`. A push to `master` repeats those checks and publishes the three downloads, SHA256 checksums and generated notes. Pull requests cannot publish.
 
 Each PR provides a universal macOS ZIP under **Actions → Desktop release → Artifacts** for seven days. The macOS job checks both executable architectures, launches the exported app, loads CoreAudio and runs simulated audio tests. To check a physical interface, play with the same input and output device, then try a USB input with the built-in speakers.
 
@@ -122,6 +124,7 @@ Run the following commands from the repository root on Linux. Use an isolated pr
 export GPG_TEST=1
 export XDG_DATA_HOME="$(mktemp -d)"
 godot-mono --headless --path . -- --library-test
+godot-mono --headless --max-fps 100 --path . -- --free-test
 godot-mono --headless --path . -- --practice-test
 godot-mono --headless --max-fps 100 --path . -- --timing-test
 godot-mono --headless --max-fps 100 --path . -- --repeat-test
