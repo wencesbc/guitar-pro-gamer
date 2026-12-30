@@ -8,6 +8,19 @@ using System.Threading.Tasks;
 
 namespace GuitarProGamer
 {
+    internal interface IDuplexSession
+    {
+        bool HasOutputBuffers { get; }
+        double SampleRate { get; }
+        double InputLatencySeconds { get; }
+        double OutputLatencySeconds { get; }
+        double GameOutputLatencySeconds { get; }
+        void RefreshLatenciesIfNeeded();
+        int ReadInput(Vector2[] dst);
+        int ReadOutput(Vector2[] dst);
+        void WriteGameAudio(Vector2[] frames, int count, double srcRate);
+    }
+
     /// <summary>Guitar input → amp chain (Godot buses) → output. Keeps copies of the signal for analysis.</summary>
     public partial class AudioEngine : Node
     {
@@ -56,7 +69,7 @@ namespace GuitarProGamer
         static readonly double[] GainRms = { 0.0101, 0.017, 0.047, 0.0939, 0.1319, 0.1574, 0.1727, 0.1809, 0.1852, 0.1876, 0.189 };
         const int Ring = 32768;
 
-        public const string DriverDefault = "default", DriverAsio = "asio", DriverJack = "jack";
+        public const string DriverDefault = "default", DriverAsio = "asio", DriverJack = "jack", DriverCoreAudio = "coreaudio";
 
         public Dictionary<string, double> P_ = new();
         public bool Running;
@@ -70,6 +83,7 @@ namespace GuitarProGamer
         AudioStreamPlayer _vstOut;
         AudioStreamGeneratorPlayback _vstPlayback;
         AsioSession _asio;
+        CoreAudioSession _coreAudio;
         JackSession _jack;
         readonly AmpDsp _ampDsp = new();
         public readonly VstRack Vst = new();
@@ -83,13 +97,19 @@ namespace GuitarProGamer
         public bool WrongInput { get; private set; }
         public bool UsingAsio => _asio != null && _asio.Running;
         public bool UsingJack => _jack != null && _jack.Running;
-        public bool UsingDuplex => UsingAsio || UsingJack;
+        public bool UsingCoreAudio => _coreAudio != null && _coreAudio.Running;
+        IDuplexSession Duplex => UsingAsio ? _asio : UsingJack ? _jack : UsingCoreAudio ? _coreAudio : null;
+        public bool UsingDuplex => Duplex != null;
         public bool AsioHasOutput => UsingAsio && _asio.HasOutputBuffers;
-        public bool DuplexHasOutput => AsioHasOutput || (UsingJack && _jack.HasOutputBuffers);
+        public bool DuplexHasOutput => Duplex?.HasOutputBuffers == true;
         public string ActiveAsioDriver => UsingAsio ? _asio.DriverName : "";
         public string ActiveAsioChannel => UsingAsio ? _asio.ActiveChannelId : "";
         public string ActiveAsioOutputChannel => UsingAsio ? _asio.ActiveOutputChannelId : "";
         public int AsioBufferSize => UsingAsio ? _asio.BufferSize : 0;
+        public string ActiveCoreAudioInputDevice => UsingCoreAudio ? _coreAudio.ActiveInputDevice : "";
+        public string ActiveCoreAudioOutputDevice => UsingCoreAudio ? _coreAudio.ActiveOutputDevice : "";
+        public string ActiveCoreAudioChannel => UsingCoreAudio ? _coreAudio.ActiveChannelId : "";
+        public int CoreAudioBufferSize => UsingCoreAudio ? _coreAudio.BufferSize : 0;
         public string ActiveJackInputDevice => UsingJack ? _jack.ActiveInputDevice : "";
         public string ActiveJackOutputDevice => UsingJack ? _jack.ActiveOutputDevice : "";
         public string ActiveJackChannel => UsingJack ? _jack.ActiveChannelId : "";
@@ -238,6 +258,9 @@ namespace GuitarProGamer
         public AsioDriverInfo[] AsioDrivers() => AsioSession.ListDrivers();
         public AsioChannelDesc[] AsioInputChannels() => UsingAsio ? _asio.InputChannels : Array.Empty<AsioChannelDesc>();
         public AsioChannelDesc[] AsioOutputChannels() => UsingAsio ? _asio.OutputChannels : Array.Empty<AsioChannelDesc>();
+        public CoreAudioDeviceInfo[] CoreAudioInputDevices() => CoreAudioSession.ListInputDevices();
+        public CoreAudioDeviceInfo[] CoreAudioOutputDevices() => CoreAudioSession.ListOutputDevices();
+        public AsioChannelDesc[] CoreAudioInputChannels() => UsingCoreAudio ? _coreAudio.InputChannels : Array.Empty<AsioChannelDesc>();
         public double AsioInputLatency() => UsingAsio ? _asio.InputLatencySeconds : 0.0;
         public double AsioOutputLatency() => UsingAsio ? _asio.OutputLatencySeconds : 0.0;
         public double AsioRoundtripLatency() => UsingAsio ? _asio.InputLatencySeconds + _asio.OutputLatencySeconds : 0.0;
@@ -247,15 +270,15 @@ namespace GuitarProGamer
         public AsioChannelDesc[] JackOutputChannels() => UsingJack ? _jack.OutputChannels : Array.Empty<AsioChannelDesc>();
         public double JackInputLatency() => UsingJack ? _jack.InputLatencySeconds : 0.0;
         public double JackOutputLatency() => UsingJack ? _jack.OutputLatencySeconds : 0.0;
-        public double DuplexInputLatency() => UsingAsio ? _asio.InputLatencySeconds : (UsingJack ? _jack.InputLatencySeconds : 0.0);
-        public double DuplexOutputLatency() => UsingAsio ? _asio.OutputLatencySeconds : (UsingJack ? _jack.OutputLatencySeconds : 0.0);
+        public double DuplexInputLatency() => Duplex?.InputLatencySeconds ?? 0.0;
+        public double DuplexOutputLatency() => Duplex?.OutputLatencySeconds ?? 0.0;
         public void OpenAsioControlPanel() => _asio?.OpenControlPanel();
         public bool ConsumeAsioReset()
         {
             bool asioReset = _asio != null && _asio.ConsumeResetRequest();
             bool jackReset = _jack != null && _jack.ConsumeResetRequest();
             if (asioReset) _nudgeMixerOnStart = true;
-            return asioReset || jackReset;
+            return asioReset || jackReset || (_coreAudio?.ConsumeResetRequest() ?? false);
         }
 
         void SetMasterBridgeEnabled(bool enabled)
@@ -326,6 +349,50 @@ namespace GuitarProGamer
                 GD.Print($"[audio]   ASIO duplex driver='{_asio.DriverName}' in='{_asio.ActiveChannelId}' out='{_asio.ActiveOutputChannelId}' rate={_asio.SampleRate} Hz buf={_asio.BufferSize} inLat={_asio.InputLatencySeconds * 1000.0:F1} ms outLat={_asio.OutputLatencySeconds * 1000.0:F1} ms total={(_asio.InputLatencySeconds + _asio.OutputLatencySeconds) * 1000.0:F1} ms");
                 if (!_asio.HasOutputBuffers)
                     GD.Print("[audio]   ASIO driver has no active output buffers; guitar monitoring disabled.");
+                Running = true;
+                StartedAt = Time.GetTicksMsec() / 1000.0;
+                LastSignal = 0;
+                _gateOpen = true; _gateDb = 0.0;
+                ApplyGateDb();
+                return "";
+            }
+
+            if (driverMode == DriverCoreAudio && CoreAudioSession.IsSupported)
+            {
+                _coreAudio = new CoreAudioSession();
+                string caErr = _coreAudio.Start(
+                    new CoreAudioConfig
+                    {
+                        InputDevice = inputDev,
+                        InputChannelSpec = string.IsNullOrWhiteSpace(asioChannel) ? "0" : asioChannel,
+                        OutputDevice = outputDev,
+                        OutputChannelSpec = string.IsNullOrWhiteSpace(asioOutChannel) ? "0+1" : asioOutChannel,
+                        EnableOutput = true,
+                        PreferredBufferSize = preferredBuffer,
+                        PreferredSampleRate = preferredSampleRate,
+                    },
+                    rate =>
+                    {
+                        _ampDsp.Prepare(rate);
+                        _ampDsp.SetParams(P_, Muted);
+                        Vst.ConfigureAudio(rate, Math.Max(_coreAudio.BufferSize, 4096));
+                    },
+                    (inBufs, inCount, outBufs, outCount, frames) =>
+                        _ampDsp.Process(inBufs[0], inCount >= 2 ? inBufs[1] : null, inCount, outBufs[0], outCount >= 2 ? outBufs[1] : null, frames, Vst, Vst.BypassBaseAmp));
+                if (caErr != "")
+                {
+                    GD.Print($"[audio] CoreAudio start failed: {caErr}");
+                    _coreAudio.Dispose();
+                    _coreAudio = null;
+                    return I18n.T("Could not open CoreAudio device.");
+                }
+
+                SetMasterBridgeEnabled(_coreAudio.HasOutputBuffers);
+                if (_rawIdx >= 0) AudioServer.SetBusMute(_rawIdx, true);
+                if (_ampIdx >= 0) AudioServer.SetBusMute(_ampIdx, true);
+                GD.Print($"[audio]   CoreAudio duplex in='{_coreAudio.ActiveInputDevice}' ch='{_coreAudio.ActiveChannelId}' out='{_coreAudio.ActiveOutputDevice}' outCh='{_coreAudio.ActiveOutputChannelId}' rate={_coreAudio.SampleRate} Hz buf={_coreAudio.BufferSize} inLat={_coreAudio.InputLatencySeconds * 1000.0:F1} ms outLat={_coreAudio.OutputLatencySeconds * 1000.0:F1} ms total={(_coreAudio.InputLatencySeconds + _coreAudio.OutputLatencySeconds) * 1000.0:F1} ms");
+                if (!_coreAudio.HasOutputBuffers)
+                    GD.Print("[audio]   CoreAudio has no active output buffers; guitar monitoring disabled.");
                 Running = true;
                 StartedAt = Time.GetTicksMsec() / 1000.0;
                 LastSignal = 0;
@@ -431,6 +498,7 @@ namespace GuitarProGamer
             CancelRoute();
             Running = WrongInput = false;
             if (_asio != null) { _asio.Dispose(); _asio = null; }
+            if (_coreAudio != null) { _coreAudio.Dispose(); _coreAudio = null; }
             if (_jack != null) { _jack.Dispose(); _jack = null; }
             StopMonitor();
             if (_vstOut != null) { _vstOut.Stream = null; _vstOut.QueueFree(); _vstOut = null; }
@@ -516,15 +584,15 @@ namespace GuitarProGamer
         public float[] SnapshotWindow(string which, int samplesAt48k) => Snapshot(which, WindowSize(samplesAt48k));
 
         /// <summary>Delay heard on the backing, clicks and guide. Guitar effects never delay these buses.</summary>
-        public double OutputLatency() => AsioHasOutput ? _asio.GameOutputLatencySeconds : (UsingJack && _jack.HasOutputBuffers ? _jack.GameOutputLatencySeconds : AudioServer.GetOutputLatency());
+        public double OutputLatency() => Duplex is { HasOutputBuffers: true } session ? session.GameOutputLatencySeconds : AudioServer.GetOutputLatency();
 
         public double MonitorOutputLatency()
         {
-            double device = AsioHasOutput ? AsioOutputLatency() : (UsingJack && _jack.HasOutputBuffers ? JackOutputLatency() : AudioServer.GetOutputLatency());
+            double device = DuplexHasOutput ? DuplexOutputLatency() : AudioServer.GetOutputLatency();
             double rate = MixRate();
             return device + (rate > 0 && (!UsingDuplex || DuplexHasOutput) ? Vst.TotalLatencySamples / rate : 0);
         }
-        public double MixRate() => UsingAsio ? _asio.SampleRate : (UsingJack ? _jack.SampleRate : AudioServer.GetMixRate());
+        public double MixRate() => Duplex?.SampleRate ?? AudioServer.GetMixRate();
 
         public override void _Process(double dt)
         {
@@ -540,10 +608,9 @@ namespace GuitarProGamer
                 _outCap.ClearBuffer();
             }
             if (WrongInput) return;
-            if (UsingDuplex)
+            if (Duplex is { } session)
             {
-                if (UsingAsio) _asio.RefreshLatenciesIfNeeded();
-                else
+                if (session is JackSession)
                 {
                     if (_jack.ConsumeSampleRateChange(out double newRate))
                     {
@@ -552,13 +619,13 @@ namespace GuitarProGamer
                         Vst.ConfigureAudio(newRate, Math.Max(_jack.BufferSize, 4096));
                         GD.Print($"[audio]   JACK sample rate updated in-place to {newRate} Hz (buf={_jack.BufferSize})");
                     }
-                    _jack.RefreshLatenciesIfNeeded();
                 }
+                session.RefreshLatenciesIfNeeded();
                 bool gotIn = false;
                 double pk = 0;
                 for (int iter = 0; iter < 4; iter++)
                 {
-                    int n = UsingAsio ? _asio.ReadInput(_asioScratch) : _jack.ReadInput(_asioScratch);
+                    int n = session.ReadInput(_asioScratch);
                     if (n <= 0) break;
                     gotIn = true;
                     Push("in", _asioScratch, n);
@@ -577,7 +644,7 @@ namespace GuitarProGamer
                 double po = 0;
                 for (int iter = 0; iter < 4; iter++)
                 {
-                    int m = UsingAsio ? _asio.ReadOutput(_outScratch) : _jack.ReadOutput(_outScratch);
+                    int m = session.ReadOutput(_outScratch);
                     if (m <= 0) break;
                     gotOut = true;
                     Push("out", _outScratch, m);
@@ -594,8 +661,7 @@ namespace GuitarProGamer
                     if (avail > 0)
                     {
                         var gm = _masterCap.GetBuffer(avail);
-                        if (UsingAsio) _asio.WriteGameAudio(gm, gm.Length, AudioServer.GetMixRate());
-                        else _jack.WriteGameAudio(gm, gm.Length, AudioServer.GetMixRate());
+                        session.WriteGameAudio(gm, gm.Length, AudioServer.GetMixRate());
                     }
                 }
 

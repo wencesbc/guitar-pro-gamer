@@ -14,7 +14,7 @@ namespace GuitarProGamer
         // simulated student with synthetic audio (port of tests/sim_game.gd)
         readonly List<(double[] f, int n0)> _tones = new(); readonly HashSet<int> _played = new(); double _last; bool _simStarted; int _finishedAt = -1; readonly HashSet<int> _printed = new();
         static readonly Dictionary<int, (double dt, int semis, double cents)?> Plan = new() { [10] = (-0.090, 0, 0.0), [11] = (0.150, 0, 0.0), [12] = (0.0, 2, 0.0), [13] = null, [14] = (0.0, 0, -35.0) }; double _back = 300;
-        bool timingTest, latencyChanged;
+        bool timingTest, latencyChanged, coreAudioTest;
         readonly double[] timingPlan = { 0, -.14, .15, .45 };
         public bool SimulatingInput => _simAudio;
         public string StartScreen; int _simIdx;
@@ -33,6 +33,7 @@ namespace GuitarProGamer
                 else if (arg == "--practice-test" && OS.GetEnvironment("GPG_TEST") == "1") { practiceTest = true; StartScreen = "game"; }
                 else if (arg == "--converter-test" && OS.GetEnvironment("GPG_TEST") == "1") { converterTest = true; StartScreen = "menu"; }
                 else if (arg == "--library-test" && OS.GetEnvironment("GPG_TEST") == "1") { libraryTest = true; StartScreen = "menu"; }
+                else if (arg == "--coreaudio-test" && OS.GetEnvironment("GPG_TEST") == "1") coreAudioTest = true;
                 else if (arg.StartsWith("--shot=")) _shot = arg[7..];
                 else if (arg.StartsWith("--frames=")) _frames = int.Parse(arg[9..]);
                 else if (arg.StartsWith("--screen=")) StartScreen = arg[9..];
@@ -599,6 +600,21 @@ namespace GuitarProGamer
 
         public void Tick(int frame)
         {
+            if (coreAudioTest)
+            {
+                try
+                {
+                    SelfTest.CoreAudioChecks((ok, message) =>
+                    {
+                        if (!ok) throw new InvalidOperationException(message);
+                        GD.Print($"[coreaudio] OK {message}");
+                    });
+                    GD.Print("[coreaudio] ALL OK");
+                    app.GetTree().Quit();
+                }
+                catch (Exception ex) { GD.PushError(ex.ToString()); app.GetTree().Quit(1); }
+                return;
+            }
             if (audioCheck) { CheckAudio(); return; }
             if (repeatTest)
             {

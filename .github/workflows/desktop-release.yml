@@ -12,7 +12,7 @@ permissions:
 
 # Serialize version selection through publication, even for closely spaced merges.
 concurrency:
-  group: desktop-${{ github.ref }}
+  group: desktop-${{ github.event_name == 'pull_request' && github.sha || github.ref }}
   queue: max
 
 jobs:
@@ -53,16 +53,64 @@ jobs:
         run: ci/desktop.sh "${{ steps.version.outputs.tag }}"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.version.outputs.tag && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        if: steps.version.outputs.tag
         with:
-          name: desktop
+          name: before-macOS-signing
           path: bin/releases/${{ steps.version.outputs.tag }}/
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
 
-  publish:
+  macos:
     needs: build
+    if: needs.build.outputs.tag
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: before-macOS-signing
+          path: packages
+
+      - name: Sign the universal app and run CoreAudio checks on macOS
+        shell: bash
+        working-directory: packages
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          shasum -a 256 --check SHA256SUMS.txt
+          ../ci/sign-macos.sh "GuitarProGamer-$TAG-macOS-universal.zip"
+          shasum -a 256 "GuitarProGamer-$TAG-linux-x64.tar.gz" "GuitarProGamer-$TAG-windows-x64.zip" "GuitarProGamer-$TAG-macOS-universal.zip" > SHA256SUMS.txt
+
+      - name: Share the verified universal macOS build for hardware testing
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macOS-universal-PR-${{ github.event.number }}
+          path: packages/*-macOS-universal.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        with:
+          name: desktop
+          path: |
+            packages/*.tar.gz
+            packages/*.zip
+            packages/SHA256SUMS.txt
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [build, macos]
     if: needs.build.outputs.tag && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 15

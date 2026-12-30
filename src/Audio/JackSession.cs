@@ -22,7 +22,7 @@ namespace GuitarProGamer
     }
 
     /// <summary>Full-duplex real-time JACK / PipeWire audio session for Linux (equivalent to AsioSession on Windows).</summary>
-    public sealed class JackSession : IDisposable
+    public sealed class JackSession : IDisposable, IDuplexSession
     {
         public static bool IsSupported => JackNative.IsSupported;
 

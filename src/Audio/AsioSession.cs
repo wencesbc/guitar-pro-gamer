@@ -85,7 +85,7 @@ namespace GuitarProGamer
     }
 
     /// <summary>Manages an ASIO driver on a dedicated STA thread with a Win32 message pump.</summary>
-    public sealed class AsioSession : IDisposable
+    public sealed class AsioSession : IDisposable, IDuplexSession
     {
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void BufferSwitchDelegate(int doubleBufferIndex, int directProcess);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void SampleRateDidChangeDelegate(double sampleRate);

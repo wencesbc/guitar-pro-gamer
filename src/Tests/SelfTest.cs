@@ -456,6 +456,123 @@ namespace GuitarProGamer
             }
         }
 
+        internal static void CoreAudioChecks(Action<bool, string> Check)
+        {
+            GD.Print("== coreaudio");
+            Check(CoreAudioNative.BufferListHeaderSize == IntPtr.Size && CoreAudioNative.BufferStride == 8 + IntPtr.Size,
+                "coreaudio AudioBufferList layout matches 64-bit alignment");
+
+            // Interleaved stereo [2], non-interleaved stereo [1, 1], and multi-stream [2, 2]
+            var interMap = CoreAudioSession.BuildChannelMap(new[] { 2 });
+            Check(interMap.Length == 2 &&
+                interMap[0] == new CoreAudioChannelLoc(0, 0, 2) &&
+                interMap[1] == new CoreAudioChannelLoc(0, 1, 2),
+                "coreaudio interleaved stereo channel map");
+            var nonInterMap = CoreAudioSession.BuildChannelMap(new[] { 1, 1 });
+            Check(nonInterMap.Length == 2 &&
+                nonInterMap[0] == new CoreAudioChannelLoc(0, 0, 1) &&
+                nonInterMap[1] == new CoreAudioChannelLoc(1, 0, 1),
+                "coreaudio non-interleaved stereo channel map");
+            var multiMap = CoreAudioSession.BuildChannelMap(new[] { 2, 2 });
+            Check(multiMap.Length == 4 &&
+                multiMap[2] == new CoreAudioChannelLoc(1, 0, 2) &&
+                multiMap[3] == new CoreAudioChannelLoc(1, 1, 2),
+                "coreaudio multi-stream channel map");
+            Check(CoreAudioSession.BuildChannelMap(null).Length == 0, "coreaudio empty channel map");
+
+            // Deinterleave & interleave round trip
+            float[] interleavedIn = { 0.1f, -0.1f, 0.2f, -0.2f, 0.3f, -0.3f };
+            var ch0 = new float[3];
+            var ch1 = new float[3];
+            CoreAudioSession.DeinterleaveChannel(interleavedIn, 0, 2, ch0, 3);
+            CoreAudioSession.DeinterleaveChannel(interleavedIn, 1, 2, ch1, 3);
+            Check(MathF.Abs(ch0[0] - 0.1f) < 1e-6f && MathF.Abs(ch0[2] - 0.3f) < 1e-6f &&
+                MathF.Abs(ch1[1] + 0.2f) < 1e-6f, "coreaudio deinterleave extracts target channel");
+            var interleavedOut = new float[12]; // 3 frames x 4 channels
+            CoreAudioSession.InterleaveStereo(ch0, ch1, 2, 3, 4, interleavedOut, 3);
+            Check(interleavedOut[0] == 0f && interleavedOut[1] == 0f &&
+                MathF.Abs(interleavedOut[2] - 0.1f) < 1e-6f && MathF.Abs(interleavedOut[3] + 0.1f) < 1e-6f &&
+                MathF.Abs(interleavedOut[10] - 0.3f) < 1e-6f && MathF.Abs(interleavedOut[11] + 0.3f) < 1e-6f,
+                "coreaudio interleave targets channels and silences unused channels");
+
+            // Sample rate and buffer size negotiation helpers
+            double[] ranges = { 44100.0, 44100.0, 48000.0, 48000.0, 96000.0, 96000.0 };
+            Check(CoreAudioSession.PickSupportedSampleRate(ranges, 96000, 48000) == 96000.0 &&
+                CoreAudioSession.PickSupportedSampleRate(ranges, 192000, 48000) == 48000.0 &&
+                CoreAudioSession.PickSupportedSampleRate(ranges, 0, 44100) == 44100.0,
+                "coreaudio sample rate negotiation honors supported ranges");
+            Check(CoreAudioSession.ClampBufferSize(128, 32, 1024, 512) == 128 &&
+                CoreAudioSession.ClampBufferSize(16, 64, 1024, 512) == 64 &&
+                CoreAudioSession.ClampBufferSize(0, 64, 1024, 512) == 512,
+                "coreaudio buffer size clamping respects hardware range");
+
+            var inDescs = CoreAudioSession.BuildChannelDescs(2, true, i => i == 0 ? "Inst 1" : "");
+            var inChoices = AsioChannelChoice.BuildInputChoices(inDescs);
+            Check(inDescs.Length == 2 && inDescs[0].Name == "Inst 1" && inDescs[1].Name == "In 2" &&
+                inChoices.Count == 3 && inChoices[2].Id == "0+1",
+                "coreaudio channel descriptors integrate with AsioChannelChoice");
+
+            // Schedule capture and playback independently, including blocks that
+            // span many playback callbacks. A continuous stereo signal must not
+            // acquire gaps, change channels, or be consumed at the wrong rate.
+            void Split(double inputRate, int inputBlock, double outputRate, int outputBlock, double drift = 0)
+            {
+                var bridge = new CoreAudioInputBridge(inputRate, outputRate, inputBlock, outputBlock, Math.Max(inputBlock, outputBlock));
+                var input = new[] { new float[inputBlock], new float[inputBlock] };
+                var monitor = new[] { new float[outputBlock], new float[outputBlock] };
+                var analysis = new AsioRingBuffer(16384);
+                var scratch = new Vector2[analysis.Capacity];
+                Array.Fill(input[0], .25f);
+                Array.Fill(input[1], -.75f);
+                int supplied = 0, analysed = 0, missing = 0, start = -1;
+                bool stereo = true;
+                for (int frame = 0; frame < outputRate * 10; frame += outputBlock)
+                {
+                    while (supplied * outputRate <= frame * inputRate * (1 + drift))
+                    {
+                        bridge.Push(input, inputBlock, analysis);
+                        supplied += inputBlock;
+                        analysed += analysis.Read(scratch);
+                    }
+                    int got = bridge.Pull(monitor, outputBlock);
+                    if (got > 0 && start < 0) start = frame;
+                    if (start >= 0) missing += outputBlock - got;
+                    for (int i = 0; i < got; i++)
+                        stereo &= Math.Abs(monitor[0][i] - .25f) < .00001f && Math.Abs(monitor[1][i] + .75f) < .00001f;
+                }
+                int burst = (int)Math.Ceiling(inputBlock * outputRate / inputRate);
+                Check(start >= 0 && start <= burst + outputBlock + bridge.DelayFrames && missing == 0 &&
+                      stereo && analysis.Dropped == 0 && Math.Abs(analysed - outputRate * 10) <= burst + 2 * outputBlock,
+                    $"coreaudio split {inputRate}/{inputBlock} to {outputRate}/{outputBlock}, drift {drift}, start {start}, missing {missing}, analysed {analysed}");
+            }
+            Split(48000, 128, 48000, 128);
+            Split(44100, 128, 48000, 128);
+            Split(48000, 1024, 48000, 128);
+            Split(96000, 64, 44100, 512, .0002);
+            Split(44100, 1024, 192000, 32, -.0002);
+
+            var split = new CoreAudioInputBridge(48000, 48000, 128, 128, 128);
+            var capture = new[] { new float[128] };
+            var playback = new[] { new float[128] };
+            var analyser = new AsioRingBuffer();
+            Array.Fill(capture[0], .25f);
+            split.Push(capture, 128, analyser);
+            split.Pull(playback, 128);
+            split.Push(capture, 128, analyser);
+            int received = split.Pull(playback, 128);
+            Array.Fill(capture[0], .75f);
+            split.Push(capture, 128, analyser);
+            Check(received == 128 && playback[0].All(x => Math.Abs(x - .25f) < .00001f),
+                "coreaudio capture cannot overwrite a monitor block in use");
+
+            bool supported = CoreAudioSession.IsSupported;
+            Check(supported == OperatingSystem.IsMacOS(), "coreaudio HAL loads on macOS only");
+            var probedIn = CoreAudioSession.ListInputDevices();
+            var probedOut = CoreAudioSession.ListOutputDevices();
+            Check(probedIn != null && probedOut != null,
+                $"coreaudio probe safe without throwing (supported={supported}, in={probedIn?.Length}, out={probedOut?.Length})");
+        }
+
         void JackChecks()
         {
             GD.Print("== jack");
@@ -1241,6 +1358,7 @@ namespace GuitarProGamer
             TuningAdaptChecks();
             AsioChecks();
             JackChecks();
+            CoreAudioChecks(Check);
             VstChecks();
             LiveMonitorChecks();
             AttackChecks();
