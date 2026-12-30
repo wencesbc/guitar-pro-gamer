@@ -43,6 +43,7 @@ check() {
 editor=("$godot" --headless --path .)
 check 'ALL OK' "${editor[@]}" res://scenes/SelfTest.tscn
 check '[library] OK search and play a bundled song' "${editor[@]}" -- --library-test
+check '[free] OK' "${editor[@]}" --max-fps 100 -- --free-test
 check '[practice] OK practice the suggested range' "${editor[@]}" -- --practice-test
 check '[timing] OK offsets' "${editor[@]}" --max-fps 100 -- --timing-test
 check '[repeat] OK mode 2' "${editor[@]}" --max-fps 100 -- --repeat-test

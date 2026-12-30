@@ -304,9 +304,13 @@ namespace GuitarProGamer
             _targetChordName = ev.Chord ?? "";
         }
 
-        public void Update(double now)
+        double _detune;
+
+        /// <summary>freeTrack: free play, so there is no target and no recording tuning to follow.</summary>
+        public void Update(double now, STrack freeTrack = null)
         {
-            var tr = app.Player?.Track;
+            var tr = freeTrack ?? app.Player?.Track;
+            _detune = freeTrack == null ? app.Song?.CentOffset ?? 0.0 : 0.0;
             if (tr == null || tr.Tuning == null || tr.Tuning.Count == 0) { Clear(); return; }
 
             if (_pending)
@@ -328,7 +332,7 @@ namespace GuitarProGamer
             if (!_pending && now >= _nextPoll)
             {
                 _nextPoll = now + PollInterval;
-                var target = FindActiveTarget(tr);
+                var target = freeTrack == null ? FindActiveTarget(tr) : null;
                 RefreshTargetList(target);
                 _jobFreqs.Clear();
                 if (_targetNotes.Count >= 2)
@@ -382,7 +386,7 @@ namespace GuitarProGamer
 
             if (res.Quiet || rms < gate * 0.75) return;
 
-            double detune = app.Song?.CentOffset ?? 0.0;
+            double detune = _detune;
 
             // 1) Polyphonic chord mode when target is a chord and >= 2 independent notes ring.
             if (_targetNotes.Count >= 2 && IsPolyphonicChord(res.F, _jobFreqs, res.Heard, out int matched))
@@ -417,7 +421,7 @@ namespace GuitarProGamer
 
             // 2) Single-note mode via YIN pitch.
             double hz = res.F;
-            if (hz < 50.0 || hz > 1500.0) return;
+            if (hz < 50.0 || hz > Dsp.MaxPitchHz) return;
 
             var (midi, cents) = FreqToMidi(hz, detune);
 

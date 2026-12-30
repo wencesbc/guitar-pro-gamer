@@ -178,12 +178,15 @@ namespace GuitarProGamer
             return dec;
         }
 
+        // The first string reaches E6 (1318.5 Hz) at fret 24. Leave room for bends.
+        public const double MaxPitchHz = 1500.0;
+
         /// <summary>Fundamental frequency (Hz) with YIN, or 0 if there is no clear note.</summary>
-        public static double Yin(float[] xIn, double fs, double fmin = 45.0, double fmax = 1200.0, double thr = 0.15)
+        public static double Yin(float[] xIn, double fs, double fmin = 45.0, double fmax = MaxPitchHz, double thr = 0.15)
             => Yin(xIn.AsSpan(), fs, fmin, fmax, thr);
 
         /// <summary>Fundamental frequency (Hz) with YIN, or 0 if there is no clear note.</summary>
-        public static double Yin(ReadOnlySpan<float> xIn, double fs, double fmin = 45.0, double fmax = 1200.0, double thr = 0.15)
+        public static double Yin(ReadOnlySpan<float> xIn, double fs, double fmin = 45.0, double fmax = MaxPitchHz, double thr = 0.15)
         {
             var sc = GetScratch();
             int dec = SpectrumDecimation(fs) * 2;
@@ -246,7 +249,10 @@ namespace GuitarProGamer
             int ti = (int)t;
             if (ti > 0 && ti < tmax - 1)
             {
-                double y0 = cm[ti - 1], y1 = cm[ti], y2 = cm[ti + 1];
+                // Normalization biases the parabola toward shorter periods, especially
+                // at high frets. Refine on the raw difference if it has the same minimum.
+                var curve = d[ti] <= d[ti - 1] && d[ti] <= d[ti + 1] ? d : cm;
+                double y0 = curve[ti - 1], y1 = curve[ti], y2 = curve[ti + 1];
                 double den = y0 - 2.0 * y1 + y2;
                 if (den != 0.0) t += 0.5 * (y0 - y2) / den;
             }

@@ -470,7 +470,7 @@ namespace GuitarProGamer
             Open();
         }
 
-        public void OpenTuner(bool songTuning = false) => OpenTuner(songTuning ? SongTuning() : new List<int>());
+        public void OpenTuner(bool songTuning = false) => OpenTuner(songTuning ? SongTuning() : app.Audio.GuitarTuning());
 
         void ResetTuner()
         {
@@ -556,7 +556,7 @@ namespace GuitarProGamer
                     bool adjusting = _guide.Cents is double previous && Math.Abs(previous) > TuningGuide.Tolerance;
                     if (_guide.Read(r.F, now))
                     {
-                        if (_guide.Count == 6) { Cfg.SetList("guitar_tuning", _notes); if (Cfg.GetB("adapt_tuning", false) && app.Song != null) app.Songs.OnTrack(); else app.Audio.UpdateWarn(); }
+                        if (_guide.Count == 6) app.Audio.SetGuitarTuning(_notes);
                         RestartReading();
                         Present(confirmed: current);
                         _resumeAt = now + 1.1;

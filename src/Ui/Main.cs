@@ -15,6 +15,7 @@ namespace GuitarProGamer
         public SSong Song; public STrack Shown; public Dictionary<string, STrack> TrackCache = new(); public string ProgressKey = "";
         public GameJudge Judge; public LiveMonitor Live; public OpenSongs Songs; public AudioControl Audio; public Dialogs Dialogs;
         public EditorScreen Editor; public Highway3D Highway; public GameScreen Game; public MenuView Menu; public LibraryView Lib; public ResultView Result;
+        public FreePlayScreen FreePlay;
         public CanvasLayer UiLayer; public Control UiRoot; public Theme Theme;
         public string Screen = "menu";
         bool _quitting;
@@ -78,6 +79,7 @@ namespace GuitarProGamer
             Editor = new EditorScreen(this) { Theme = Theme }; UiRoot.AddChild(Editor);
             Lib.EditSong += p => { if (Songs.LoadSongFile(p) == "") Editor.OpenCurrent("lib"); };
             Lib.NewSong += () => { Songs.AddNew(SongEdit.NewSong(I18n.T("New song"))); Editor.OpenCurrent("lib"); };
+            FreePlay = new FreePlayScreen(this) { Theme = UiRoot.Theme, Visible = false }; UiRoot.AddChild(FreePlay);
             Dialogs.Build(UiRoot);
             Dialogs.Conv.OpenSong += p => { Songs.LoadSongFile(p); Dialogs.Conv.Close(); ShowScreen("game"); };
             Dialogs.Conv.LibraryChanged += () => { if (Lib.Visible) Lib.Refresh(); };
@@ -130,7 +132,13 @@ namespace GuitarProGamer
             Screen = name;
             Result?.Hide();
             Game.Visible = name == "game";
-            Highway.Visible = name == "game";
+            bool free = name == "free";
+            Highway.Visible = name == "game" || free;
+            // Free play draws the bare fretboard: no song notes and no streak from the last run.
+            Highway.Player = free ? null : Player;
+            Highway.Sess = free ? null : Sess;
+            FreePlay.Visible = free;
+            if (free) FreePlay.RefreshTuning();
             Menu.Visible = name == "menu";
             Lib.Visible = name == "lib";
             Editor.Visible = name == "edit";
@@ -146,6 +154,7 @@ namespace GuitarProGamer
                 case "continue": ShowScreen("game"); Game.TogglePlay(); break;
                 case "lesson": PlayFromLibrary(SongFolder.Example("00_open_strings.gp5"), 1); break;
                 case "library": ShowScreen("lib"); break;
+                case "free": if (!Eng.Running) Audio.StartAudio(); ShowScreen("free"); break;
                 case "tuner": Dialogs.Tuner.OpenTuner(); break;
                 case "trainer": Dialogs.Trainer.Open(); break;
                 case "amp": Dialogs.Amp.Open(); break;
@@ -206,7 +215,7 @@ namespace GuitarProGamer
                 else if (Lib.Preview != null || Lib.Listening) Lib.StopPreview();
                 else if (Dialogs.CloseTop()) { }
                 else if (Screen == "game") Dialogs.OpenPause();
-                else if (Screen == "lib") ShowScreen("menu");
+                else if (Screen == "lib" || Screen == "free") ShowScreen("menu");
                 else if (Screen == "edit") Editor.RequestBack();
                 GetViewport().SetInputAsHandled();
                 return;
@@ -239,9 +248,12 @@ namespace GuitarProGamer
             else if (Judge.FreeJobs.Count > 0) Judge.FreeJobs = new();
             if (Screen == "game" && Eng.Running && Player.Track != null && !Dialogs.AnyOpen && !Result.Visible && Cfg.GetB("live_note", true))
                 Live.Update(now);
+            else if (Screen == "free" && Eng.Running && !Dialogs.AnyOpen)
+                Live.Update(now, FreePlay.Track);
             else
                 Live.Clear();
             if (Screen == "game") Game.Tick(_frame);
+            else if (Screen == "free") FreePlay.Refresh();
             Control surface = Screen == "menu" && !Dialogs.AnyOpen && Cfg.GetB("guitar_nav", true) ? Menu : null;
             if (Screen == "lib" && !Dialogs.AnyOpen && Cfg.GetB("guitar_nav", true))
                 surface = Lib;

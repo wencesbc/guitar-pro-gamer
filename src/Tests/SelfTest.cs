@@ -1410,6 +1410,23 @@ namespace GuitarProGamer
             }
             Check(titles.Count == 0, "all four bundled lessons are available");
             GD.Print("== dsp");
+            // E6 at fret 24 must not be mistaken for E5 at fret 12, or vice versa.
+            foreach (int rate in new[] { 44100, 48000, 88200, 96000, 176400, 192000 })
+            {
+                var samples = new float[2048 * Dsp.SpectrumDecimation(rate)];
+                foreach (int midi in new[] { 76, 86, 87, 88 })
+                {
+                    double hz = Chords.MidiFreq(midi);
+                    for (int i = 0; i < samples.Length; i++)
+                    {
+                        double phase = 2 * Math.PI * hz * i / rate;
+                        samples[i] = (float)(0.2 * Math.Sin(phase) + 0.07 * Math.Sin(2 * phase));
+                    }
+                    double found = Dsp.Yin(samples, rate);
+                    Check(Math.Abs(1200 * Math.Log2(found / hz)) < 6,
+                        $"yin {Chords.MidiName(midi)} at {rate} Hz -> {found:F2} Hz");
+                }
+            }
             double fs = 48000;
             foreach (double f0 in new[] { 82.41, 110.0, 196.0, 329.63 })
             {

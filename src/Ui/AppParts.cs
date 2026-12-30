@@ -167,6 +167,15 @@ namespace GuitarProGamer
             return g.Count == 6 ? g : new List<int> { 40, 45, 50, 55, 59, 64 };
         }
 
+        public void SetGuitarTuning(IEnumerable<int> lowToHigh)
+        {
+            Cfg.SetList("guitar_tuning", lowToHigh);
+            if (app.FreePlay.Visible) app.FreePlay.RefreshTuning();
+            if (app.Song != null && Cfg.GetB("adapt_tuning", false)) app.Songs.OnTrack();
+            else UpdateWarn();
+            if (app.Lib.Visible) app.Lib.Refresh();
+        }
+
         string TuningWarning()
         {
             var st = app.Dialogs.Tuner.SongTuning();

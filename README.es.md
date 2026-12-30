@@ -55,7 +55,7 @@ godot-mono --path .               # o abre el proyecto en el editor de Godot
 
 ## Publicaciones de escritorio
 
-[Desktop release](.github/workflows/desktop-release.yml) ejecuta las seis suites automáticas y empaqueta Linux x64, Windows x64 y macOS universal en cada PR a `master`. Al actualizar `master`, repite las comprobaciones y publica las tres descargas con las sumas SHA256 y las notas de cambios. Las PR no publican versiones.
+[Desktop release](.github/workflows/desktop-release.yml) ejecuta las siete suites automáticas y empaqueta Linux x64, Windows x64 y macOS universal en cada PR a `master`. Al actualizar `master`, repite las comprobaciones y publica las tres descargas con las sumas SHA256 y las notas de cambios. Las PR no publican versiones.
 
 Durante siete días puedes descargar el ZIP universal para macOS de cada PR en **Actions → Desktop release → Artifacts**. La prueba en macOS comprueba ambas arquitecturas del ejecutable, abre la aplicación exportada, carga CoreAudio y ejecuta las simulaciones de audio. Para probar una interfaz física, toca primero con el mismo dispositivo de entrada y salida y después con una entrada USB y los altavoces integrados.
 
@@ -66,6 +66,8 @@ En Linux con .NET 10, Git, curl, zip y unzip, ejecuta `ci/desktop.sh v0.1.2` par
 ## Menú y biblioteca
 
 El menú ofrece una primera lección de cuerdas al aire o permite retomar la última sesión.
+
+**Modo libre**, en el menú principal, no necesita canción ni puntúa. Muestra la nota que tocas, los cents de desviación y su sitio en el mástil, con la afinación elegida en **Ajustes**. Reconoce notas sueltas, no acordes. Una misma nota puede tocarse en varios sitios, así que la posición mostrada es la más probable. Pulsa `Esc` para volver.
 En la biblioteca, **Para empezar** muestra versiones sin acordes, hasta el traste 5 y con un máximo de 100 notas por minuto de media. Puedes buscar por canción o artista sin tildes y escribir «acdc» para encontrar «AC/DC».
 
 Elige **Mi nivel** para que el juego seleccione una versión. El desplegable **Auto** permite elegir otra pista y recuerda tu elección para esa canción y nivel. Los filtros y la dificultad se aplican a la versión que tocarás. Las estrellas indican tu progreso.

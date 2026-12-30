@@ -14,7 +14,7 @@ namespace GuitarProGamer
         // simulated student with synthetic audio (port of tests/sim_game.gd)
         readonly List<(double[] f, int n0)> _tones = new(); readonly HashSet<int> _played = new(); double _last; bool _simStarted; int _finishedAt = -1; readonly HashSet<int> _printed = new();
         static readonly Dictionary<int, (double dt, int semis, double cents)?> Plan = new() { [10] = (-0.090, 0, 0.0), [11] = (0.150, 0, 0.0), [12] = (0.0, 2, 0.0), [13] = null, [14] = (0.0, 0, -35.0) }; double _back = 300;
-        bool timingTest, latencyChanged, coreAudioTest;
+        bool timingTest, latencyChanged, coreAudioTest, freeTest;
         readonly double[] timingPlan = { 0, -.14, .15, .45 };
         public bool SimulatingInput => _simAudio;
         public string StartScreen; int _simIdx;
@@ -33,6 +33,7 @@ namespace GuitarProGamer
                 else if (arg == "--practice-test" && OS.GetEnvironment("GPG_TEST") == "1") { practiceTest = true; StartScreen = "game"; }
                 else if (arg == "--converter-test" && OS.GetEnvironment("GPG_TEST") == "1") { converterTest = true; StartScreen = "menu"; }
                 else if (arg == "--library-test" && OS.GetEnvironment("GPG_TEST") == "1") { libraryTest = true; StartScreen = "menu"; }
+                else if (arg == "--free-test" && OS.GetEnvironment("GPG_TEST") == "1") { _simAudio = freeTest = true; StartScreen = "free"; }
                 else if (arg == "--coreaudio-test" && OS.GetEnvironment("GPG_TEST") == "1") coreAudioTest = true;
                 else if (arg.StartsWith("--shot=")) _shot = arg[7..];
                 else if (arg.StartsWith("--frames=")) _frames = int.Parse(arg[9..]);
@@ -160,6 +161,53 @@ namespace GuitarProGamer
             {
                 GD.Print($"[repeat] smooth motion, peak normalized step {peakVisualRate:0.00}");
                 repeatStart = 0;
+            }
+        }
+
+        int freeStep;
+
+        // Check the readout and the marker through the real input and analysis path.
+        void FreeTest(int frame)
+        {
+            if (frame < 5) return;
+            double now = SongPlayer.NowS();
+            if (frame == 5) { app.Eng.SetProcess(false); app.Eng.Running = true; _last = now; return; }
+            int midi = freeStep switch { 0 => 55, 1 => 88, _ => 38 };
+            double rate = app.Eng.MixRate(), hz = Chords.MidiFreq(midi);
+            var fr = new Vector2[Math.Min((int)((now - _last) * rate), (int)rate)];
+            _last = now;
+            for (int i = 0; i < fr.Length; i++, sentFrames++)
+                fr[i] = Vector2.One * (float)(0.2 * Math.Sin(2 * Math.PI * hz * sentFrames / rate));
+            app.Eng.PushInput(fr);
+            if (_shot != "") return;
+            var live = app.Live.State;
+            if (frame > 600)
+                throw new InvalidOperationException($"Expected {Chords.MidiName(midi)} with marker, heard '{app.FreePlay.NoteText}'");
+            if (app.FreePlay.NoteText != Chords.MidiName(midi) || live.Markers.Count != 1) return;
+            var marker = live.Markers[0];
+            if (app.FreePlay.Track.Tuning[marker.String - 1] + marker.Fret != midi) return;
+            GD.Print($"[free] {app.FreePlay.NoteText} on string {marker.String}, fret {marker.Fret}");
+            if (++freeStep == 2)
+            {
+                var dropD = Chords.TuningLabel(new[] { 38, 45, 50, 55, 59, 64 });
+                app.Dialogs.Settings.Open();
+                var tuning = app.Dialogs.Settings.FindChildren("*", "OptionButton", true, false).OfType<OptionButton>()
+                    .Single(b => Enumerable.Range(0, b.ItemCount).Any(i => b.GetItemText(i) == dropD));
+                int index = Enumerable.Range(0, tuning.ItemCount).Single(i => tuning.GetItemText(i) == dropD);
+                tuning.Select(index);
+                tuning.EmitSignal(OptionButton.SignalName.ItemSelected, index);
+                app.Dialogs.Settings.Close();
+                app.FreePlay.FindChildren("*", "Button", true, false).OfType<Button>()
+                    .Single(b => b.TooltipText == I18n.T("Tuner")).EmitSignal(Button.SignalName.Pressed);
+                var tuner = app.Dialogs.Tuner.FindChildren("*", "OptionButton", true, false).OfType<OptionButton>().Single();
+                if (!app.Dialogs.Tuner.Visible || tuner.GetItemText(tuner.Selected) != dropD)
+                    throw new InvalidOperationException("Free play tuner did not open in Drop D");
+                app.Dialogs.Tuner.Close();
+            }
+            else if (freeStep == 3)
+            {
+                GD.Print("[free] OK G3, high E6 and open D2 after changing tuning without leaving free play");
+                app.GetTree().Quit();
             }
         }
 
@@ -695,7 +743,12 @@ namespace GuitarProGamer
                 }
                 if (frame == 8) app.Sess.Fx.Clear();
             }
-            if (_simAudio) SimAudio(frame);
+            if (freeTest)
+            {
+                try { FreeTest(frame); }
+                catch (Exception ex) { GD.PushError(ex.ToString()); app.GetTree().Quit(1); }
+            }
+            else if (_simAudio) SimAudio(frame);
             if (_shot != "" && frame == _frames)
             {
                 var img = app.GetViewport().GetTexture().GetImage();
