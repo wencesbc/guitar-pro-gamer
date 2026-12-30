@@ -164,26 +164,51 @@ namespace GuitarProGamer
             }
         }
 
-        // Plays the fifth fret of the fourth string (G3) and expects free play to name it.
+        int freeStep;
+
+        // Check the readout and the marker through the real input and analysis path.
         void FreeTest(int frame)
         {
             if (frame < 5) return;
             double now = SongPlayer.NowS();
             if (frame == 5) { app.Eng.SetProcess(false); app.Eng.Running = true; _last = now; return; }
-            var fr = new Vector2[Math.Min((int)((now - _last) * 48000.0), 48000)];
+            int midi = freeStep switch { 0 => 55, 1 => 88, _ => 38 };
+            double rate = app.Eng.MixRate(), hz = Chords.MidiFreq(midi);
+            var fr = new Vector2[Math.Min((int)((now - _last) * rate), (int)rate)];
             _last = now;
             for (int i = 0; i < fr.Length; i++, sentFrames++)
-                fr[i] = Vector2.One * (float)(0.2 * Math.Sin(2 * Math.PI * 196.0 * sentFrames / app.Eng.MixRate()));
+                fr[i] = Vector2.One * (float)(0.2 * Math.Sin(2 * Math.PI * hz * sentFrames / rate));
             app.Eng.PushInput(fr);
+            if (_shot != "") return;
             var live = app.Live.State;
-            bool ok = app.FreePlay.NoteText == Chords.MidiName(55) && live.Markers.Count == 1 &&
-                app.FreePlay.Track.Tuning[live.Markers[0].String - 1] + live.Markers[0].Fret == 55;
-            if (ok && _shot == "")
+            if (frame > 600)
+                throw new InvalidOperationException($"Expected {Chords.MidiName(midi)} with marker, heard '{app.FreePlay.NoteText}'");
+            if (app.FreePlay.NoteText != Chords.MidiName(midi) || live.Markers.Count != 1) return;
+            var marker = live.Markers[0];
+            if (app.FreePlay.Track.Tuning[marker.String - 1] + marker.Fret != midi) return;
+            GD.Print($"[free] {app.FreePlay.NoteText} on string {marker.String}, fret {marker.Fret}");
+            if (++freeStep == 2)
             {
-                GD.Print($"[free] OK {app.FreePlay.NoteText} on string {live.Markers[0].String}, fret {live.Markers[0].Fret}");
+                var dropD = Chords.TuningLabel(new[] { 38, 45, 50, 55, 59, 64 });
+                app.Dialogs.Settings.Open();
+                var tuning = app.Dialogs.Settings.FindChildren("*", "OptionButton", true, false).OfType<OptionButton>()
+                    .Single(b => Enumerable.Range(0, b.ItemCount).Any(i => b.GetItemText(i) == dropD));
+                int index = Enumerable.Range(0, tuning.ItemCount).Single(i => tuning.GetItemText(i) == dropD);
+                tuning.Select(index);
+                tuning.EmitSignal(OptionButton.SignalName.ItemSelected, index);
+                app.Dialogs.Settings.Close();
+                app.FreePlay.FindChildren("*", "Button", true, false).OfType<Button>()
+                    .Single(b => b.TooltipText == I18n.T("Tuner")).EmitSignal(Button.SignalName.Pressed);
+                var tuner = app.Dialogs.Tuner.FindChildren("*", "OptionButton", true, false).OfType<OptionButton>().Single();
+                if (!app.Dialogs.Tuner.Visible || tuner.GetItemText(tuner.Selected) != dropD)
+                    throw new InvalidOperationException("Free play tuner did not open in Drop D");
+                app.Dialogs.Tuner.Close();
+            }
+            else if (freeStep == 3)
+            {
+                GD.Print("[free] OK G3, high E6 and open D2 after changing tuning without leaving free play");
                 app.GetTree().Quit();
             }
-            else if (frame > 600) { GD.PushError($"Free play heard '{app.FreePlay.NoteText}'"); app.GetTree().Quit(1); }
         }
 
         void SimAudio(int frame)
@@ -718,7 +743,11 @@ namespace GuitarProGamer
                 }
                 if (frame == 8) app.Sess.Fx.Clear();
             }
-            if (freeTest) FreeTest(frame);
+            if (freeTest)
+            {
+                try { FreeTest(frame); }
+                catch (Exception ex) { GD.PushError(ex.ToString()); app.GetTree().Quit(1); }
+            }
             else if (_simAudio) SimAudio(frame);
             if (_shot != "" && frame == _frames)
             {

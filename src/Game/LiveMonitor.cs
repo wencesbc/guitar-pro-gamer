@@ -421,7 +421,7 @@ namespace GuitarProGamer
 
             // 2) Single-note mode via YIN pitch.
             double hz = res.F;
-            if (hz < 50.0 || hz > 1500.0) return;
+            if (hz < 50.0 || hz > Dsp.MaxPitchHz) return;
 
             var (midi, cents) = FreqToMidi(hz, detune);
 

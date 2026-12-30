@@ -1,4 +1,3 @@
-using System.Linq;
 using Godot;
 
 namespace GuitarProGamer
@@ -10,7 +9,7 @@ namespace GuitarProGamer
         readonly Label _note, _position, _status;
 
         /// <summary>Standard or user tuning, ordered from string 1 (thinnest) like any other track.</summary>
-        public STrack Track { get; private set; }
+        public STrack Track { get; } = new();
         public string NoteText => _note.Text;
 
         public FreePlayScreen(Main a)
@@ -43,10 +42,11 @@ namespace GuitarProGamer
             AddChild(readout);
         }
 
-        public void Open()
+        public void RefreshTuning()
         {
-            var saved = Cfg.GetIntList("guitar_tuning");     // saved from the lowest string up
-            Track = new STrack { Tuning = saved.Count == 6 ? saved.AsEnumerable().Reverse().ToList() : Chords.GuitarStd.ToList() };
+            Track.Tuning = app.Audio.GuitarTuning();
+            Track.Tuning.Reverse();  // Settings start at the lowest string, tracks at the highest.
+            app.Live.Clear();
             Refresh();
         }
 

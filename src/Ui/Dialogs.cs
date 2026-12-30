@@ -464,10 +464,7 @@ namespace GuitarProGamer
             _guitarTuning.ItemSelected += i =>
             {
                 if (_fillingTuning || i < 0 || i >= _guitarTunings.Count) return;
-                Cfg.SetList("guitar_tuning", _guitarTunings[(int)i]);
-                if (app.Song != null) app.Songs.OnTrack();
-                else app.Audio.UpdateWarn();
-                if (app.Lib.Visible) app.Lib.Refresh();
+                app.Audio.SetGuitarTuning(_guitarTunings[(int)i]);
             };
             FillGuitarTuning();
             Body.AddChild(Labeled("My guitar tuning", _guitarTuning));

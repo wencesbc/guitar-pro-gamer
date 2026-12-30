@@ -138,7 +138,7 @@ namespace GuitarProGamer
             Highway.Player = free ? null : Player;
             Highway.Sess = free ? null : Sess;
             FreePlay.Visible = free;
-            if (free) FreePlay.Open();
+            if (free) FreePlay.RefreshTuning();
             Menu.Visible = name == "menu";
             Lib.Visible = name == "lib";
             Editor.Visible = name == "edit";
